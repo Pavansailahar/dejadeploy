@@ -62,19 +62,69 @@ make test
 
 ---
 
-## GitHub Action Setup (M9)
+## GitHub Action Setup & Real-World Usage (Step-by-Step for Your Own Repos)
 
-1. Expose your local backend via `ngrok http 8000` (or deploy to Render/Railway).
-2. In your GitHub repo **Settings → Secrets and variables → Actions**, add:
-   - `DEJADEPLOY_PUBLIC_URL` (e.g. `https://<your-id>.ngrok-free.app`)
-   - `DEJADEPLOY_WEBHOOK_TOKEN` (matching `.env`)
-3. Open a pull request — [`.github/workflows/dejadeploy.yml`](.github/workflows/dejadeploy.yml) computes `git diff origin/${{ github.base_ref }}...HEAD`, calls `POST /analyze`, and posts/updates a single PR review comment.
+Anyone can adopt DéjàDeploy for their own personal project, startup, or engineering team in 6 steps:
+
+### Step 1 — Deploy or Run the DéjàDeploy Server
+1. Clone this repository and copy `.env.example` to `.env`.
+2. Set your own organization name and webhook secret in `.env`:
+   ```env
+   HINDSIGHT_API_URL=https://api.hindsight.ai
+   HINDSIGHT_API_KEY=<your-hindsight-key>
+   GROQ_API_KEY=<your-groq-key>            # or OPENROUTER_API_KEY
+   DEJADEPLOY_ORG=yourcompany              # isolates banks: yourcompany-svc-*, yourcompany-org, yourcompany-feedback
+   DEJADEPLOY_WEBHOOK_TOKEN=<strong-random-token>
+   ```
+3. Run locally (`make dev-backend` + `make dev-frontend`, or `docker compose up --build`) and expose port `8000` via `ngrok http 8000` — or deploy [`backend/`](backend/) to Render, Railway, Fly.io, or AWS ECS.
+
+### Step 2 — Register Your Own Services (Optional for Custom Repos)
+- Add your microservice names to `DEFAULT_SERVICES` in [`backend/app/memory/banks.py`](backend/app/memory/banks.py).
+- Add path/config keyword rules to `SERVICE_KEYWORDS` in [`backend/app/services/diff_parser.py`](backend/app/services/diff_parser.py) so DéjàDeploy automatically routes diffs to the right service memory bank.
+
+### Step 3 — Seed Your Past Outages & Postmortems (Day-1 Memory)
+Open **`http://localhost:3000/incidents`** (or call `POST /incidents`) and paste your team's existing Markdown postmortems:
+```markdown
+# INC-101: Database pool exhaustion during traffic spike
+- **Severity:** SEV1
+- **Service:** `payments-service`
+- **Resolved By:** `@your.handle`
+
+## Root Cause
+Raised `DB_POOL_MAX` without updating PgBouncer `max_client_conn`.
+
+## Resolution
+Increased PgBouncer `max_client_conn` proportionally and rolled back Friday deploy.
+```
+**Incident Scribe** extracts structured facts and retains them into Hindsight immediately so every future PR knows your history from Day 1.
+
+### Step 4 — Connect Any GitHub Repository
+1. Copy [`.github/workflows/dejadeploy.yml`](.github/workflows/dejadeploy.yml) into `.github/workflows/dejadeploy.yml` in your target GitHub repository.
+2. In your repo's **Settings → Secrets and variables → Actions**, add two secrets:
+   - `DEJADEPLOY_PUBLIC_URL` — your hosted backend URL (e.g. `https://<your-id>.ngrok-free.app` or `https://dejadeploy.yourcompany.com`)
+   - `DEJADEPLOY_WEBHOOK_TOKEN` — matching `DEJADEPLOY_WEBHOOK_TOKEN` in `.env`
+3. Open a pull request — the workflow runs `git diff origin/${{ github.base_ref }}...HEAD`, calls `POST /analyze`, and posts/updates a single PR review comment with the risk badge, warnings, suggested fixes, similar past incidents, `@suggested_reviewers`, and deploy-window advice.
+
+### Step 5 — Check Local Uncommitted Changes Before `git push` (CLI)
+From any local git repo on your machine, send your `git diff` directly to `POST /analyze`:
+```bash
+curl -X POST http://localhost:8000/analyze \
+  -H "Content-Type: application/json" \
+  -H "X-DejaDeploy-Token: <your-token>" \
+  -d "$(jq -n --arg diff "$(git diff)" '{pr_number: 1, title: "Local pre-push check", author: "dev", unified_diff: $diff, memory_enabled: true}')"
+```
+
+### Step 6 — Close the Continuous Learning Loop
+- **Suppress false positives:** When a warning doesn't apply (e.g., a new safeguard was added), click **Not relevant** in the UI (`/pr/[n]`) or `POST /analyses/{id}/feedback` with your reason so Hindsight stops repeating it.
+- **Feed new outages back in:** Paste every new production postmortem into `/incidents` right after mitigation.
+- **Weekly SRE review:** Inspect **`/services/<service>`** to review Hindsight's synthesized **Mental Models** (*What breaks it*, *Go-to people*, *Safe deploy windows*) and monthly incident trends.
 
 ---
 
-## Demo Script
+## Demo & Video Guide
 
-Follow [docs/demo-script.md](docs/demo-script.md) for the 7-scene click-by-click live demo.
+- Click-by-click 7-scene walkthrough: [docs/demo-script.md](docs/demo-script.md)
+- Complete demo & recording guide (with plain-English glossary & deep examples): [VIDEO_STEPS.md](VIDEO_STEPS.md)
 
 ---
 
