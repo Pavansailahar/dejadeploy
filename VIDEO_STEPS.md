@@ -1,10 +1,6 @@
-# DéjàDeploy — Complete Spoon-Fed Video Recording & Judge Demo Guide
+# DéjàDeploy — Video Recording & Judge Demo Guide
 
-Give this file directly to your friend. Every command, URL, mouse click, typed sentence, and spoken line is written out in exact order from start to finish, mapped to the hackathon judging rubric.
-
----
-
-## 0. Plain-English Explanation (Zero-Domain-Knowledge Guide for You & Your Friend)
+## 0. Plain-English Explanation (Zero-Domain-Knowledge Guide)
 
 Read this 60-second explanation first so you understand **everything** even if you have never worked in software engineering or DevOps:
 
