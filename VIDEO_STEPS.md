@@ -31,7 +31,59 @@ If a judge or viewer asks what any word on the screen means, here is the 1-line 
 
 ---
 
-## 1. Complete Project Cheat Sheet (Know This Before Recording)
+## 1. Deep Walkthrough With Examples (What Is the Use of DéjàDeploy?)
+
+### Why Does This Project Exist?
+In real tech companies, engineers change code and configuration files every day. Sometimes a small 1-line setting change crashes the live app (an **outage**). Engineers fix it and write a **postmortem** ("lessons learned" report).
+
+**The real-world problem:** 2–6 months later, another developer opens a **Pull Request (PR)** with a very similar 1-line change:
+- They didn't see the old postmortem (or the engineer who fixed it left the company).
+- Automated tests only check if the code *compiles* — not whether it caused a production crash 3 months ago.
+- Stateless AI code reviewers only read the few lines in front of them and say: *"Looks fine, consider adding tests."*
+- **Result:** The exact same outage ships to production a second time.
+
+**What DéjàDeploy does:** Before code is merged, DéjàDeploy reads the PR diff, searches **Hindsight** (its persistent memory of past crashes, deploys, and engineer feedback), and warns the team **with receipts**.
+
+### Concrete Example #1 — Stopping a Repeat Outage (`PR #412`)
+In **PayKaro** (our demo Indian UPI app), two systems talk to each other:
+- **`payments-service`** (handles UPI payments)
+- **`PgBouncer` + `Postgres`** (the database waiting-room and database)
+
+**What happened in the past (stored in Hindsight memory):**
+- **Aug 15 (`INC-1987`):** Ahead of the Independence Day sale, `sneha.p` raised `DB_POOL_MAX` from `50 → 100` without raising `PgBouncer` `max_client_conn`. UPI payments failed for **31 minutes** (`38,400` failed requests). SRE **`@ravi.k`** fixed it.
+- **Oct 20 (`INC-2041`):** Ahead of the Diwali sale, `arjun.n` made the exact same mistake (`DB_POOL_MAX` `80 → 150` without touching `PgBouncer`). UPI crashed for **47 minutes** (`~1.2 lakh` failed transactions, `Rs 18.4 Cr` delayed). **`@ravi.k`** fixed it again.
+- **Friday Evening Pattern:** Across 6 months of deploys, **3 of the last 4 Friday evening deploys** (`>= 17:00 IST`) on `payments-service` broke production and had to be **rolled back**.
+
+**Now `PR #412` opens on Friday at 6:30 PM IST (`DB_POOL_MAX: 120 → 200`, PgBouncer untouched):**
+
+| What happens | **Memory OFF** (Stateless AI / Linter) | **Memory ON** (DéjàDeploy + Hindsight) |
+|---|---|---|
+| **What it sees** | Only the 2 lines changing `120` to `200`. | The diff **plus** 6 months of crashes, deploys, and resolvers. |
+| **Risk Verdict** | **`LOW`** (Score ~17/100) | **`CRITICAL`** (Score ~87/100) |
+| **Advice given** | *"Looks reasonable, consider adding tests."* | **Matches `INC-2041` & `INC-1987`!** Raising `DB_POOL_MAX` without raising PgBouncer `max_client_conn` caused 2 major outages. |
+| **Who to ping** | Nobody | **`@ravi.k`** (resolved both past outages) |
+| **Timing advice** | None | **Do NOT deploy Friday evening** — schedule Monday 11:00 IST. |
+
+### Concrete Example #2 — Smart Memory, Not Paranoid (`PR #414` & `PR #415`)
+1. **Harmless changes stay `LOW` (`PR #414`):** `PR #414` only edits `README.md` and a startup log line in `ledger-service`. Even with all 25 past incidents in memory, DéjàDeploy checks whether the actual changed files or config keys match past crashes — since they don't, `PR #414` stays **`LOW`**.
+2. **Learning from human feedback (`PR #415`):**
+   - Past crash **`INC-1994`**: Raising `MAX_UPLOAD_MB` (`10 → 50`) in `kyc-service` overloaded workers and caused S3 `503 SlowDown` errors.
+   - Now **`PR #415`** raises `MAX_UPLOAD_MB` (`10 → 20`) **AND** enables `USE_PRESIGNED_S3_MULTIPART: true` (direct upload to S3, bypassing workers).
+   - First analysis warns about `INC-1994`. An engineer clicks **Not relevant** and enters *"Presigned S3 multipart upload is enabled."* DéjàDeploy saves that to Hindsight's `paykaro-feedback` bank.
+   - Re-analyzing `PR #415` suppresses the warning and drops risk to **`LOW`** — while still catching future PRs that raise `MAX_UPLOAD_MB` *without* presigned uploads.
+
+### How All 5 Pages of the App Fit Together
+1. **Dashboard (`/`):** Global Memory ON/OFF toggle, live memory counters across 7 Hindsight banks, **"Replay 6 months of history"** (`Jun → Nov`), and open PRs.
+2. **PR Review (`/pr/[n]`):** Side-by-side **Memory OFF vs ON** comparison, **"Why?"** evidence drawer (`INC-2041 → DB_POOL_MAX → PR #412`), and 👍/👎 feedback buttons.
+3. **Incidents (`/incidents`):** Paste any new Markdown postmortem → **Incident Scribe** extracts structured facts and retains them into Hindsight immediately.
+4. **Services (`/services/[id]`):** Hindsight **Mental Models** (*What breaks it*, *Go-to people*, *Safe deploy windows*) + monthly outage chart.
+5. **Memory Explorer (`/memory`):** Searchable view of raw `world`, `experience`, and `observation` memories across all 7 banks.
+
+> **One-Sentence Takeaway for Judges:** *"Without Hindsight, an AI code reviewer has amnesia — it judges every PR like it's Day 1. With DéjàDeploy, your team's production outages, deploy history, and engineer feedback become active institutional memory that stops repeat outages before they merge."*
+
+---
+
+## 2. Complete Project Cheat Sheet (Technical Reference)
 
 - **Project Name:** **DéjàDeploy**
 - **Pitch Line:** *"Every outage teaches your team a lesson — and then they forget it. DéjàDeploy makes sure the same mistake never ships twice."*
@@ -55,7 +107,7 @@ If a judge or viewer asks what any word on the screen means, here is the 1-line 
 
 ---
 
-## 2. How This Maps to the PDF Judging Criteria
+## 3. How This Maps to the PDF Judging Criteria
 
 | PDF Criteria | Weight | What You Must Show & Say in the Video |
 |---|---|---|
@@ -67,7 +119,7 @@ If a judge or viewer asks what any word on the screen means, here is the 1-line 
 
 ---
 
-## 3. Pre-Recording Setup (Do This BEFORE Hitting Record)
+## 4. Pre-Recording Setup (Do This BEFORE Hitting Record)
 
 ### Step A — Make sure both servers are running
 Open two PowerShell terminals inside `C:\Users\azureuser\.gemini\antigravity\scratch\dejadeploy`:
@@ -97,7 +149,7 @@ npm run dev
 
 ---
 
-## 4. Exact Step-by-Step Video Script (0:00 to 3:00)
+## 5. Exact Step-by-Step Video Script (0:00 to 3:00)
 
 Read the **SAY:** text clearly at a calm pace while doing the **CLICK / DO:** actions on screen.
 
@@ -195,7 +247,7 @@ Read the **SAY:** text clearly at a calm pace while doing the **CLICK / DO:** ac
 
 ---
 
-## 5. Quick Answers If Judges Ask Tough Questions (Live Demo Q&A)
+## 6. Quick Answers If Judges Ask Tough Questions (Live Demo Q&A)
 
 1. **"What if the LLM hallucinates a fake incident ID like `INC-9999`?"**
    - *Answer:* We have a deterministic `apply_hallucination_guard()` in `backend/app/services/risk_scoring.py` that intersects all cited IDs against incident IDs actually present in the recalled Hindsight memories and strips anything ungrounded.
@@ -208,11 +260,11 @@ Read the **SAY:** text clearly at a calm pace while doing the **CLICK / DO:** ac
 
 ---
 
-## 6. Final Submission Checklist (From the Hackathon PDF)
+## 7. Final Submission Checklist (From the Hackathon PDF)
 
 Before submitting on the hackathon portal:
-- [ ] **GitHub Security Check (CRITICAL):** Right now your real API keys are inside `.env.example`. Before pushing to a public GitHub repo, move your real keys into `.env` (which `.gitignore` ignores), update `backend/app/config.py` if desired or keep `.env` locally, and put placeholder values back in `.env.example` so nobody steals your keys!
-- [ ] **GitHub Repository:** Clean repo with `README.md`, `docs/architecture.md`, `docs/hindsight-usage.md`, `docs/demo-script.md`, and passing tests (`cd backend; .venv\Scripts\python.exe -m pytest -v` → 11/11 passed).
-- [ ] **Demo Video:** Recorded following Sections 3 & 4 above (under 3 minutes).
+- [x] **GitHub Security Check:** Real keys are kept locally in `.env` (ignored by `.gitignore`), and `.env.example` contains only safe placeholders.
+- [x] **GitHub Repository:** Clean repo with `README.md`, `docs/architecture.md`, `docs/hindsight-usage.md`, `docs/demo-script.md`, and passing tests (`cd backend; .venv\Scripts\python.exe -m pytest -v` → 11/11 passed).
+- [ ] **Demo Video:** Recorded following Sections 4 & 5 above (under 3 minutes).
 - [ ] **Band AI Desktop:** Per PDF Page 2 (*"Participants must also download and use Band AI desktop: https://www.band.ai"*), make sure Band AI Desktop is installed on your machine.
 - [ ] **Content Deliverables (PDF Page 8):** Complete the required **Article**, **Social Media post**, and **Video** per the official Hackathon Content Guide.
