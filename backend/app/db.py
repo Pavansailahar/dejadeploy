@@ -31,6 +31,11 @@ def init_db() -> None:
             pass
 
 
+def get_engine():
+    """Return the active SQLAlchemy engine (kept behind a function for testability)."""
+    return engine
+
+
 def get_session() -> Generator[Session, None, None]:
     """Yield a SQLModel database session."""
     with Session(engine) as session:

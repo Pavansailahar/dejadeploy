@@ -1,5 +1,7 @@
 """Application configuration loaded from environment variables and .env."""
 
+import os
+import warnings
 from functools import lru_cache
 from pathlib import Path
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -48,10 +50,27 @@ class Settings(BaseSettings):
     dejadeploy_admin_token: str = ""
     dejadeploy_public_url: str = "https://example.ngrok-free.app"
 
+    # Multi-tenant org tokens: comma-separated "org:token" pairs (e.g. "acme:tok1,globex:tok2").
+    # Each token authenticates API calls scoped to its organization profile, dataset, and memory banks.
+    dejadeploy_org_tokens: str = ""
+
+    # OIDC / SSO bearer-token authentication (optional; e.g. Auth0, Keycloak, Entra ID)
+    dejadeploy_oidc_issuer: str = ""
+    dejadeploy_oidc_audience: str = ""
+    dejadeploy_oidc_jwks_url: str = ""
+    dejadeploy_oidc_roles_claim: str = "roles"
+    dejadeploy_oidc_admin_role: str = "dejadeploy-admin"
+
     # HTTP hardening
     dejadeploy_cors_origins: str = ""  # comma-separated extra origins
     rate_limit_per_minute: int = 120
     max_request_bytes: int = 2_000_000
+    # Optional Redis URL for shared sliding-window rate limiting across replicas
+    # (requires the optional "redis" extra). Falls back to in-process limiting on errors.
+    redis_url: str = ""
+
+    # Audit log of state-changing requests (and auth failures)
+    dejadeploy_audit_enabled: bool = True
 
     # Demo endpoints (replay/reset) — disable in production deployments
     dejadeploy_demo_enabled: bool = True
@@ -61,6 +80,27 @@ class Settings(BaseSettings):
     band_intake_room_id: str = ""
     band_api_url: str = "https://api.band.ai/api/v1"
     band_enabled: bool = False
+
+    def model_post_init(self, __context: object) -> None:
+        """Load *_FILE secrets from mounted files (Docker/Kubernetes secrets support)."""
+        secret_fields = (
+            "hindsight_api_key",
+            "groq_api_key",
+            "openrouter_api_key",
+            "dejadeploy_webhook_token",
+            "dejadeploy_admin_token",
+        )
+        for field in secret_fields:
+            file_path = os.environ.get(f"{field.upper()}_FILE")
+            if not file_path:
+                continue
+            try:
+                value = Path(file_path).read_text(encoding="utf-8").strip()
+            except OSError as exc:
+                warnings.warn(f"Could not read secret file for {field}: {exc}", RuntimeWarning)
+                continue
+            if value:
+                object.__setattr__(self, field, value)
 
     @property
     def repo_root(self) -> Path:
@@ -92,6 +132,24 @@ class Settings(BaseSettings):
     @property
     def has_admin_token(self) -> bool:
         return self.dejadeploy_admin_token.strip().lower() not in _PLACEHOLDER_TOKENS
+
+    @property
+    def org_tokens(self) -> dict[str, str]:
+        """Return token -> org mapping parsed from DEJADEPLOY_ORG_TOKENS."""
+        mapping: dict[str, str] = {}
+        for entry in self.dejadeploy_org_tokens.split(","):
+            entry = entry.strip()
+            if not entry or ":" not in entry:
+                continue
+            org, token = entry.split(":", 1)
+            org, token = org.strip(), token.strip()
+            if org and token.lower() not in _PLACEHOLDER_TOKENS:
+                mapping[token] = org
+        return mapping
+
+    @property
+    def has_oidc(self) -> bool:
+        return bool(self.dejadeploy_oidc_jwks_url.strip())
 
     @property
     def cors_origins(self) -> list[str]:

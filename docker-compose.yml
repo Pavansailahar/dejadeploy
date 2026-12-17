@@ -12,6 +12,9 @@ services:
       # Persist SQLite inside the mounted data volume (repo_root=/app in the image).
       # Use DEJADEPLOY_DATABASE_URL to point the container at Postgres etc.
       - DATABASE_URL=${DEJADEPLOY_DATABASE_URL:-sqlite:////app/data/dejadeploy.db}
+      # Set DEJADEPLOY_REDIS_URL=redis://redis:6379/0 and run with --profile redis
+      # to share the rate limiter across replicas.
+      - REDIS_URL=${DEJADEPLOY_REDIS_URL:-}
     volumes:
       - ./data:/app/data
     healthcheck:
@@ -19,7 +22,7 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
-      start_period: 10s
+      start_period: 15s
 
   frontend:
     build:
@@ -34,3 +37,14 @@ services:
     depends_on:
       backend:
         condition: service_healthy
+
+  redis:
+    image: redis:7-alpine
+    profiles: ["redis"]
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5

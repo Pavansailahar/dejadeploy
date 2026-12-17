@@ -202,6 +202,8 @@ def api_client(db_session: Session, fake_hindsight: FakeHindsight, monkeypatch: 
         yield db_session
 
     app.dependency_overrides[get_session] = _override_session
+    # Audit middleware writes via app.db.engine; point it at the test engine.
+    monkeypatch.setattr("app.db.engine", db_session.get_bind())
     monkeypatch.setattr("app.memory.client._client", fake_hindsight)
     monkeypatch.setattr("app.memory.client.get_client", lambda: fake_hindsight)
     monkeypatch.setattr("app.memory.banks.get_client", lambda: fake_hindsight)

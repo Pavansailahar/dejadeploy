@@ -1,4 +1,4 @@
-.PHONY: data dev dev-backend dev-frontend test lint typecheck test-frontend smoke docker-up docker-down
+.PHONY: data dev dev-backend dev-frontend test lint eval migrate typecheck test-frontend smoke docker-up docker-down
 
 data:
 	uv run --project backend python data/generator/generate_paykaro.py
@@ -16,10 +16,16 @@ test:
 	cd backend && uv run pytest -v
 
 test-frontend:
-	cd frontend && npx tsc --noEmit && npm run build
+	cd frontend && npx tsc --noEmit && npm test && npm run build
 
 lint:
 	cd backend && uv run ruff check app tests
+
+eval:
+	cd backend && uv run python -m app.scripts.eval_accuracy --min-precision 1 --min-recall 1
+
+migrate:
+	cd backend && uv run python -m app.db_migrate
 
 typecheck:
 	cd frontend && npx tsc --noEmit

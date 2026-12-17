@@ -5,9 +5,8 @@ from __future__ import annotations
 import logging
 from hindsight_client import Hindsight
 
-from app.config import settings
 from app.memory.client import get_client
-from app.org_profile import service_names
+from app.org_profile import current_org, service_names
 
 logger = logging.getLogger(__name__)
 
@@ -16,17 +15,17 @@ DEFAULT_SERVICES = service_names()
 
 def svc_bank(service: str) -> str:
     """Return the Hindsight bank ID for a microservice."""
-    return f"{settings.dejadeploy_org}-svc-{service}"
+    return f"{current_org()}-svc-{service}"
 
 
 def org_bank() -> str:
     """Return the org-wide Hindsight bank ID."""
-    return f"{settings.dejadeploy_org}-org"
+    return f"{current_org()}-org"
 
 
 def feedback_bank() -> str:
     """Return the human feedback Hindsight bank ID."""
-    return f"{settings.dejadeploy_org}-feedback"
+    return f"{current_org()}-feedback"
 
 
 def all_banks(services: list[str] | None = None) -> list[str]:
@@ -36,11 +35,12 @@ def all_banks(services: list[str] | None = None) -> list[str]:
 
 
 def _bank_spec(bank_id: str) -> dict[str, object]:
-    if bank_id == org_bank():
+    org = current_org()
+    if bank_id == f"{org}-org":
         return {
-            "name": f"{settings.dejadeploy_org} org reliability memory",
+            "name": f"{org} org reliability memory",
             "mission": (
-                f"You are the organization-wide reliability memory for {settings.dejadeploy_org}. "
+                f"You are the organization-wide reliability memory for {org}. "
                 "Track cross-service outage patterns, deploy-window rollback rates by day and hour, "
                 "and which engineers successfully resolved incidents in each service."
             ),
@@ -48,11 +48,11 @@ def _bank_spec(bank_id: str) -> dict[str, object]:
             "literalism": 3,
             "empathy": 2,
         }
-    if bank_id == feedback_bank():
+    if bank_id == f"{org}-feedback":
         return {
-            "name": f"{settings.dejadeploy_org} reviewer feedback memory",
+            "name": f"{org} reviewer feedback memory",
             "mission": (
-                f"You are the reviewer feedback memory for {settings.dejadeploy_org}. "
+                f"You are the reviewer feedback memory for {org}. "
                 "Remember every human verdict ('relevant' or 'not_relevant'), the exact warning title, "
                 "config keys, and reason so DéjàDeploy stops raising false-positive warnings."
             ),
@@ -60,11 +60,11 @@ def _bank_spec(bank_id: str) -> dict[str, object]:
             "literalism": 4,
             "empathy": 3,
         }
-    svc = bank_id.removeprefix(f"{settings.dejadeploy_org}-svc-")
+    svc = bank_id.removeprefix(f"{org}-svc-")
     return {
         "name": f"{svc} reliability memory",
         "mission": (
-            f"You are the reliability memory of {settings.dejadeploy_org}'s {svc}. "
+            f"You are the reliability memory of {org}'s {svc}. "
             "Track every code/config change, deploy outcome, incident, root cause, fix, "
             "and who fixed it. Prioritise causal links between config changes and incidents."
         ),

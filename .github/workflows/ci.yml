@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   backend:
-    name: Backend — lint & tests
+    name: Backend — lint, tests & eval
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -29,9 +29,11 @@ jobs:
         run: ruff check app tests
       - name: Tests
         run: pytest -q
+      - name: Accuracy benchmark gate
+        run: python -m app.scripts.eval_accuracy --min-precision 1 --min-recall 1
 
   frontend:
-    name: Frontend — typecheck & build
+    name: Frontend — typecheck, tests & build
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -47,5 +49,7 @@ jobs:
         run: npm ci
       - name: Typecheck
         run: npx tsc --noEmit
+      - name: Unit tests
+        run: npm test
       - name: Build
         run: npm run build

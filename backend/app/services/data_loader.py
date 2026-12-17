@@ -15,6 +15,7 @@ from app.config import settings
 from app.models.deploy import CommitRecord, Deploy
 from app.models.incident import Incident
 from app.models.pull_request import PullRequest
+from app.org_profile import current_org
 
 logger = logging.getLogger(__name__)
 _fallback_logged = False
@@ -22,15 +23,16 @@ _fallback_logged = False
 
 def _data_dir() -> Path:
     global _fallback_logged
-    org_dir = settings.data_dir
+    org = current_org()
+    org_dir = settings.repo_root / "data" / org
     if org_dir.exists():
         return org_dir
     fallback = settings.repo_root / "data" / "paykaro"
-    if not _fallback_logged:
+    if not _fallback_logged and org != "paykaro":
         logger.warning(
             "Dataset directory %s not found for org '%s'; falling back to bundled demo dataset at %s.",
             org_dir,
-            settings.dejadeploy_org,
+            org,
             fallback,
         )
         _fallback_logged = True

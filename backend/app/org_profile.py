@@ -8,6 +8,7 @@ When the file is missing the built-in PayKaro defaults are used (and a warning i
 from __future__ import annotations
 
 import logging
+from contextvars import ContextVar, Token
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -19,6 +20,25 @@ from app.config import settings
 logger = logging.getLogger(__name__)
 
 _PROFILE_DIR = Path(__file__).resolve().parents[1] / "config" / "orgs"
+
+# Request-scoped organization override used for multi-tenant deployments.
+# When unset, requests operate on DEJADEPLOY_ORG.
+_current_org: ContextVar[str | None] = ContextVar("dejadeploy_current_org", default=None)
+
+
+def current_org() -> str:
+    """Return the active organization id for the current request (or configured default)."""
+    return _current_org.get() or settings.dejadeploy_org
+
+
+def set_current_org(org: str) -> Token[str | None]:
+    """Bind an organization id to the current async context."""
+    return _current_org.set(org)
+
+
+def reset_current_org(token: Token[str | None]) -> None:
+    """Restore the previous organization context."""
+    _current_org.reset(token)
 
 _FALLBACK_SERVICES: dict[str, tuple[str, ...]] = {
     "payments-service": ("payments", "upi", "npci", "pgbouncer", "db_pool_max", "retry_backoff"),
@@ -114,8 +134,8 @@ def _fallback_profile(org: str) -> OrgProfile:
 
 
 def profile_path(org: str | None = None) -> Path:
-    """Return the YAML profile path for an org (defaults to the configured org)."""
-    return _PROFILE_DIR / f"{org or settings.dejadeploy_org}.yaml"
+    """Return the YAML profile path for an org (defaults to the active org)."""
+    return _PROFILE_DIR / f"{org or current_org()}.yaml"
 
 
 @lru_cache(maxsize=16)
@@ -186,8 +206,8 @@ def _load_profile(org: str) -> OrgProfile:
 
 
 def get_profile(org: str | None = None) -> OrgProfile:
-    """Return the cached profile for ``org`` (defaults to ``settings.dejadeploy_org``)."""
-    return _load_profile(org or settings.dejadeploy_org)
+    """Return the cached profile for ``org`` (defaults to the active org)."""
+    return _load_profile(org or current_org())
 
 
 def reload_profile() -> OrgProfile:
