@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 from datetime import datetime, timezone
+from app import org_profile
 from app.llm.groq_client import JsonLLMClient, get_llm_client
 from app.llm.prompts import INCIDENT_SCRIBE_SYSTEM_PROMPT, build_incident_scribe_prompt
 from app.memory.writers import aretain_incident, format_incident_fact
@@ -14,11 +15,16 @@ logger = logging.getLogger(__name__)
 
 _INC_ID_RE = re.compile(r"\b(INC-\d+)\b")
 _SEV_RE = re.compile(r"\b(SEV[123])\b", re.IGNORECASE)
-_SVC_RE = re.compile(
-    r"\b(payments-service|ledger-service|notification-service|auth-service|kyc-service)\b"
-)
 _CFG_RE = re.compile(r"\b([A-Z][A-Z0-9_]{3,})\b")
 _HANDLE_RE = re.compile(r"@([a-z]+\.[a-z]+)")
+
+
+def _service_pattern() -> re.Pattern[str]:
+    """Build a service-name regex from the active organization profile."""
+    names = sorted((re.escape(s) for s in org_profile.service_names()), key=len, reverse=True)
+    if not names:
+        return re.compile(r"(?!x)x")
+    return re.compile(r"\b(" + "|".join(names) + r")\b", re.IGNORECASE)
 
 
 def _fallback_extract_incident(
@@ -33,10 +39,12 @@ def _fallback_extract_incident(
     inc_id = incident_id or (inc_match.group(1) if inc_match else f"INC-{int(datetime.now(timezone.utc).timestamp()) % 9000 + 1000}")
     sev_match = _SEV_RE.search(markdown)
     severity = sev_match.group(1).upper() if sev_match else "SEV2"
-    svc_match = _SVC_RE.search(markdown)
-    svc = service or (svc_match.group(1) if svc_match else "payments-service")
+    svc_match = _service_pattern().search(markdown)
+    canonical = {s.lower(): s for s in org_profile.service_names()}
+    parsed_svc = canonical.get(svc_match.group(1).lower(), svc_match.group(1)) if svc_match else None
+    svc = service or parsed_svc or org_profile.default_service()
     handle_match = _HANDLE_RE.search(markdown)
-    resolved_by = handle_match.group(1) if handle_match else "ravi.k"
+    resolved_by = handle_match.group(1) if handle_match else "on-call"
 
     ignore = {"SEV1", "SEV2", "SEV3", "ERROR", "WARN", "INFO", "FATAL", "HTTP", "HTTPS", "SQLSTATE", "README"}
     cfg_keys: list[str] = []

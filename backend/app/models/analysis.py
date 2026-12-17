@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Literal
+from typing import Any, Literal
 from pydantic import BaseModel, Field as PydanticField
 from sqlmodel import Field, SQLModel
 
@@ -62,6 +62,7 @@ class RiskReport(BaseModel):
     band_room_url: str | None = None
     status: Literal["ok", "degraded"] = "ok"
     degraded_reason: str | None = None
+    score_breakdown: dict[str, Any] | None = None
 
 
 class StoredAnalysis(SQLModel, table=True):

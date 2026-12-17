@@ -9,6 +9,8 @@ _ENV_FILE = _REPO_ROOT / ".env"
 _ENV_EXAMPLE_FILE = _REPO_ROOT / ".env.example"
 _ACTIVE_ENV_FILE = _ENV_FILE if _ENV_FILE.exists() else _ENV_EXAMPLE_FILE
 
+_PLACEHOLDER_TOKENS = {"", "replace_me", "changeme", "change_me", "your-admin-token", "your-webhook-token"}
+
 
 class Settings(BaseSettings):
     """Typed settings for the DéjàDeploy backend."""
@@ -19,7 +21,7 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    # Hindsight Cloud
+    # Hindsight Cloud (verify the exact URL shown on your Connect page)
     hindsight_api_url: str = "https://api.hindsight.ai"
     hindsight_api_key: str = ""
 
@@ -41,11 +43,20 @@ class Settings(BaseSettings):
     frontend_url: str = "http://localhost:3000"
     next_public_api_url: str = "http://localhost:8000"
 
-    # GitHub Action
+    # Authentication — GitHub Action webhook token and console/admin token
     dejadeploy_webhook_token: str = "replace_me"
+    dejadeploy_admin_token: str = ""
     dejadeploy_public_url: str = "https://example.ngrok-free.app"
 
-    # Band AI
+    # HTTP hardening
+    dejadeploy_cors_origins: str = ""  # comma-separated extra origins
+    rate_limit_per_minute: int = 120
+    max_request_bytes: int = 2_000_000
+
+    # Demo endpoints (replay/reset) — disable in production deployments
+    dejadeploy_demo_enabled: bool = True
+
+    # Band AI (roadmap placeholder)
     band_human_handle: str = ""
     band_intake_room_id: str = ""
     band_api_url: str = "https://api.band.ai/api/v1"
@@ -73,6 +84,23 @@ class Settings(BaseSettings):
     def has_openrouter_key(self) -> bool:
         key = self.openrouter_api_key.strip()
         return bool(key) and key != "your-openrouter-api-key"
+
+    @property
+    def has_webhook_token(self) -> bool:
+        return self.dejadeploy_webhook_token.strip().lower() not in _PLACEHOLDER_TOKENS
+
+    @property
+    def has_admin_token(self) -> bool:
+        return self.dejadeploy_admin_token.strip().lower() not in _PLACEHOLDER_TOKENS
+
+    @property
+    def cors_origins(self) -> list[str]:
+        origins = [self.frontend_url.strip()]
+        extra = [o.strip() for o in self.dejadeploy_cors_origins.split(",") if o.strip()]
+        for origin in ("http://localhost:3000", "http://127.0.0.1:3000", *extra):
+            if origin not in origins:
+                origins.append(origin)
+        return origins
 
 
 @lru_cache

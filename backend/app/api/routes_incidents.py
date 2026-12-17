@@ -9,9 +9,10 @@ from sqlmodel import Session, select
 from app.agents.incident_scribe import extract_and_retain_postmortem
 from app.db import get_session
 from app.models.incident import PostmortemSubmission, StoredIncident
+from app.security import require_admin_token
 from app.services.data_loader import load_incidents, load_postmortem_md, load_services
 
-router = APIRouter(tags=["incidents"])
+router = APIRouter(tags=["incidents"], dependencies=[Depends(require_admin_token)])
 
 
 @router.get("/incidents")
@@ -105,5 +106,5 @@ async def submit_postmortem(
 
 @router.get("/services")
 async def list_services() -> list[dict]:
-    """List PayKaro services metadata."""
+    """List configured service metadata for the active organization."""
     return load_services()

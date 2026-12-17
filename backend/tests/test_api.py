@@ -1,6 +1,5 @@
 """End-to-end API tests (health, PRs, analyze ON/OFF, GitHub Action, SSE replay, Scribe, memory)."""
 
-import json
 from types import SimpleNamespace
 
 from app.config import settings

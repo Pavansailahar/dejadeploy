@@ -5,17 +5,11 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from app import org_profile
+
 _FILE_RE = re.compile(r"^\+\+\+\s+b/(.+)$", re.MULTILINE)
 _GIT_FILE_RE = re.compile(r"^diff --git a/(\S+)\s+b/(\S+)$", re.MULTILINE)
 _CONFIG_KEY_RE = re.compile(r"\b([A-Z][A-Z0-9_]{2,}|max_client_conn|default_pool_size|pool_size)\b")
-
-SERVICE_KEYWORDS: dict[str, tuple[str, ...]] = {
-    "payments-service": ("payments", "upi", "npci", "pgbouncer", "db_pool_max", "retry_backoff"),
-    "ledger-service": ("ledger", "settlement", "hikari", "batch_size", "isolation_level"),
-    "notification-service": ("notif", "notification", "kafka", "sms_provider", "otpconsumer"),
-    "auth-service": ("auth", "jwt", "jwks", "redis_maxconn", "otp_rate_limit"),
-    "kyc-service": ("kyc", "aadhaar", "pan", "vendor_timeout", "max_upload_mb", "s3_uploader"),
-}
 
 
 @dataclass
@@ -26,6 +20,7 @@ class ParsedDiff:
     services_touched: list[str] = field(default_factory=list)
     config_keys_changed: list[str] = field(default_factory=list)
     pgbouncer_changed: bool = False
+    safeguards_detected: list[str] = field(default_factory=list)
     added_lines: list[str] = field(default_factory=list)
     removed_lines: list[str] = field(default_factory=list)
     truncated_diff: str = ""
@@ -34,10 +29,10 @@ class ParsedDiff:
 
 
 def infer_services_from_file(path: str) -> list[str]:
-    """Infer PayKaro service(s) referenced by a file path."""
+    """Infer configured service(s) referenced by a file path."""
     lower = path.lower()
     matched: list[str] = []
-    for svc, kws in SERVICE_KEYWORDS.items():
+    for svc, kws in org_profile.service_keywords().items():
         if any(kw in lower for kw in kws):
             matched.append(svc)
     return matched
@@ -68,7 +63,6 @@ def parse_unified_diff(
     removed: list[str] = []
     changed_keys: list[str] = []
     seen_keys: set[str] = set()
-    pgbouncer_changed = False
 
     ignore_tokens = {"HEAD", "NULL", "TRUE", "FALSE", "INFO", "WARN", "ERROR", "FATAL", "HTTP", "HTTPS", "JSON", "README", "TODO", "UTF"}
 
@@ -78,9 +72,6 @@ def parse_unified_diff(
         if line.startswith("+"):
             body = line[1:]
             added.append(body)
-            lower_body = body.lower()
-            if "pgbouncer" in lower_body or "max_client_conn" in lower_body:
-                pgbouncer_changed = True
             for km in _CONFIG_KEY_RE.finditer(body):
                 key = km.group(1)
                 if key not in ignore_tokens and key not in seen_keys:
@@ -95,6 +86,17 @@ def parse_unified_diff(
                     seen_keys.add(key)
                     changed_keys.append(key)
 
+    # Detect configured safeguards present in added lines (e.g. PgBouncer max_client_conn)
+    added_lower = "\n".join(added).lower()
+    safeguards_detected: list[str] = []
+    for guard_key, tokens in org_profile.feedback_safeguards().items():
+        candidates = {guard_key, *tokens}
+        if any(tok in added_lower for tok in candidates):
+            safeguards_detected.append(guard_key)
+    pgbouncer_changed = any(
+        tok in added_lower for tok in ("pgbouncer", "max_client_conn")
+    )
+
     services: list[str] = []
     for f in files:
         for svc in infer_services_from_file(f):
@@ -102,7 +104,7 @@ def parse_unified_diff(
                 services.append(svc)
     # Also inspect config keys in case diff paths are generic
     joined_keys = " ".join(changed_keys).lower()
-    for svc, kws in SERVICE_KEYWORDS.items():
+    for svc, kws in org_profile.service_keywords().items():
         if any(kw in joined_keys for kw in kws) and svc not in services:
             services.append(svc)
     if not services and default_service:
@@ -127,6 +129,7 @@ def parse_unified_diff(
         services_touched=services,
         config_keys_changed=changed_keys,
         pgbouncer_changed=pgbouncer_changed,
+        safeguards_detected=safeguards_detected,
         added_lines=added,
         removed_lines=removed,
         truncated_diff=truncated,

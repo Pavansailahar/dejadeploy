@@ -1,10 +1,8 @@
 """Tests proving negative reviewer feedback suppresses warnings on PR #415."""
 
-import json
 from types import SimpleNamespace
 
 from app.memory.writers import aretain_incident
-from app.models.incident import Incident
 from app.services.data_loader import load_incidents, load_postmortem_md
 
 

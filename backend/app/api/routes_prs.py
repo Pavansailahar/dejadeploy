@@ -13,12 +13,13 @@ from app.memory.writers import aretain_feedback
 from app.models.analysis import RiskReport, StoredAnalysis
 from app.models.feedback import FeedbackRequest, StoredFeedback
 from app.models.pull_request import AnalyzePRRequest, PullRequest
+from app.security import require_admin_token
 from app.services.data_loader import load_demo_pr, load_demo_prs
 from app.services.diff_parser import parse_unified_diff
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(tags=["pull-requests"])
+router = APIRouter(tags=["pull-requests"], dependencies=[Depends(require_admin_token)])
 
 
 @router.get("/prs", response_model=list[PullRequest])

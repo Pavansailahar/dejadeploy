@@ -10,7 +10,8 @@ from datetime import datetime
 from typing import Any, AsyncGenerator
 from sqlmodel import Session, delete, select
 
-from app.memory.banks import DEFAULT_SERVICES, aensure_banks, areset_banks, org_bank, svc_bank
+from app.memory.banks import aensure_banks, areset_banks, org_bank, svc_bank
+from app.org_profile import service_names
 from app.memory.client import get_client
 from app.memory.mental_models import aensure_and_refresh_mental_models
 from app.memory.writers import (
@@ -114,7 +115,7 @@ async def stream_replay_history(
         "incidents": 0,
         "memories_retained": 0,
         "observations": 0,
-        "banks": len(DEFAULT_SERVICES) + 2,
+        "banks": len(service_names()) + 2,
     }
 
     hindsight_ok = True

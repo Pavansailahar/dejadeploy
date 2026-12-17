@@ -47,6 +47,17 @@ export interface RiskReport {
   band_room_url?: string | null;
   status: "ok" | "degraded";
   degraded_reason?: string | null;
+  score_breakdown?: {
+    method: string;
+    weights: { llm: number; deterministic: number };
+    llm_score: number;
+    deterministic_score: number;
+    final_score: number;
+    memory_enabled: boolean;
+    feedback_suppressed: boolean;
+    artificial_caps_or_floors: boolean;
+    per_service?: { service: string; score_breakdown: Record<string, unknown> | null }[];
+  } | null;
 }
 
 export interface PullRequest {

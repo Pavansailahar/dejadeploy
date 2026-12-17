@@ -6,8 +6,9 @@ import logging
 from typing import Any
 from hindsight_client import Hindsight
 
-from app.memory.banks import DEFAULT_SERVICES, aensure_bank, svc_bank
+from app.memory.banks import aensure_bank, svc_bank
 from app.memory.client import get_client
+from app.org_profile import service_names
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +45,7 @@ async def aensure_and_refresh_mental_models(
 ) -> dict[str, int]:
     """Create (if missing) and trigger refresh for all service mental models."""
     c = client or get_client()
-    targets = services or DEFAULT_SERVICES
+    targets = services or service_names()
     refreshed = 0
 
     for service in targets:

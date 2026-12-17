@@ -7,16 +7,11 @@ from hindsight_client import Hindsight
 
 from app.config import settings
 from app.memory.client import get_client
+from app.org_profile import service_names
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_SERVICES = [
-    "payments-service",
-    "ledger-service",
-    "notification-service",
-    "auth-service",
-    "kyc-service",
-]
+DEFAULT_SERVICES = service_names()
 
 
 def svc_bank(service: str) -> str:
@@ -36,7 +31,7 @@ def feedback_bank() -> str:
 
 def all_banks(services: list[str] | None = None) -> list[str]:
     """Return all service banks plus the org and feedback banks."""
-    svcs = services or DEFAULT_SERVICES
+    svcs = services or service_names()
     return [svc_bank(s) for s in svcs] + [org_bank(), feedback_bank()]
 
 

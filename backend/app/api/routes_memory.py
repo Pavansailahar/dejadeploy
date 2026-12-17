@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
 
+from app import org_profile
 from app.memory.banks import all_banks
 from app.memory.mental_models import aensure_and_refresh_mental_models, aget_mental_models
 from app.memory.readers import aget_memory_stats, alist_memories_safe
+from app.security import require_admin_token
 from app.services.data_loader import load_incidents
 
-router = APIRouter(prefix="/memory", tags=["memory"])
+router = APIRouter(prefix="/memory", tags=["memory"], dependencies=[Depends(require_admin_token)])
 
 
 @router.get("/stats")
@@ -89,9 +91,8 @@ async def get_service_mental_models(service: str) -> dict:
                 "name": f"Safe deploy windows for {service}",
                 "source_query": f"When is it safe to deploy {service}?",
                 "content": (
-                    "Avoid Friday evening deploys after 17:00 IST for payments-service; prefer Tuesday–Thursday 10:00–16:00 IST."
-                    if service == "payments-service"
-                    else "Prefer weekday daytime windows (10:00–16:00 IST) with canary monitoring."
+                    org_profile.risky_window_advice(service, "Friday", 18)
+                    or "Prefer weekday daytime windows with canary monitoring."
                 ),
                 "last_refreshed_at": "",
                 "is_stale": True,

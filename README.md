@@ -31,13 +31,29 @@ See [docs/architecture.md](docs/architecture.md) for full details.
 
 ## How Hindsight Memory Is Used
 
-1. **Multi-bank topology:** Per-service banks (`paykaro-svc-<service>`), an org-wide pattern bank (`paykaro-org`), and a reviewer feedback bank (`paykaro-feedback`).
+1. **Multi-bank topology:** Per-service banks (`<org>-svc-<service>`), an org-wide pattern bank (`<org>-org`), and a reviewer feedback bank (`<org>-feedback`).
 2. **Retain:** Synthetic & live postmortems, deploy outcomes, config commits, agent experiences, and human feedback verdicts are retained with idempotent `document_id`s.
 3. **Recall:** Parallel fan-out queries across config keys, changed files, incident resolvers, deploy-window outcomes, and feedback overrides.
 4. **Reflect & Mental Models:** `areflect` synthesizes pre-merge opinions; 3 mental models per service (`What breaks it`, `Go-to people`, `Safe deploy windows`) power `/services/[id]`.
-5. **Memory OFF Baseline:** Toggling `Memory OFF` bypasses Hindsight without deleting data for live before/after comparison.
+5. **Memory OFF Baseline:** Toggling `Memory OFF` bypasses Hindsight without deleting data for live before/after comparison. Scoring uses **one fixed formula in every mode** — 60% LLM score + 40% deterministic score, with no artificial caps or floors — and the response exposes a `score_breakdown` (including per-service details for multi-service PRs) so results are auditable.
 
 See [docs/hindsight-usage.md](docs/hindsight-usage.md) for the complete specification.
+
+---
+
+## Production Hardening
+
+Built in and configurable through `.env`:
+
+- **Authentication:** `POST /analyze` requires `DEJADEPLOY_WEBHOOK_TOKEN` and fails closed (`503`) when it is unset or left as `replace_me`; comparisons are constant-time. Setting `DEJADEPLOY_ADMIN_TOKEN` protects every console/API route except `/health` and `/analyze` via the `X-DejaDeploy-Token` header (read-only GETs also accept a `token` query parameter for browser `EventSource`). With no admin token the API runs in local demo mode and logs a warning.
+- **Demo isolation:** Set `DEJADEPLOY_DEMO_ENABLED=false` on shared deployments to disable `/demo/replay` and `/demo/reset`.
+- **Rate limiting & body limits:** In-process sliding-window per-IP limiter (`RATE_LIMIT_PER_MINUTE`, default 120/min), `MAX_REQUEST_BYTES` cap (default 2 MB), and baseline security headers. For multi-replica deployments put a shared limiter / gateway in front.
+- **CORS:** Restricted to `FRONTEND_URL` + `DEJADEPLOY_CORS_ORIGINS` (comma-separated).
+- **Org profiles instead of hardcoded PayKaro logic:** Services, routing keywords, high-risk config keys, remediation hints, feedback safeguards, key safeguards, and risky deploy windows are defined in [`backend/config/orgs/<org>.yaml`](backend/config/orgs/example.yaml). Copy `example.yaml` to `<your-org>.yaml` and set `DEJADEPLOY_ORG=<your-org>`.
+- **Docker:** Production images run as non-root, install only runtime dependencies, build the frontend with Next.js standalone output, and expose healthchecks (`docker compose up --build`). SQLite lives in the `./data` volume; set `DATABASE_URL=postgresql+psycopg://...` and install the `postgres` extra for Postgres.
+- **CI:** `.github/workflows/ci.yml` runs Ruff + pytest on the backend and `tsc --noEmit` + `next build` on the frontend for every push/PR.
+- **Database resilience:** SQLite runs in WAL mode with a busy timeout; non-SQLite engines use connection pre-ping.
+- **Live verification:** `DEJADEPLOY_LIVE_TEST=1 pytest -q tests/test_live_integration.py` with real keys checks Hindsight reachability and live LLM JSON output (skipped by default).
 
 ---
 
@@ -57,7 +73,9 @@ make dev-frontend  # Terminal 2 (http://localhost:3000)
 
 ### 3. Run Tests
 ```bash
-make test
+make test          # backend pytest
+make lint          # ruff
+make test-frontend # tsc + next build
 ```
 
 ---
@@ -75,12 +93,15 @@ Anyone can adopt DéjàDeploy for their own personal project, startup, or engine
    GROQ_API_KEY=<your-groq-key>            # or OPENROUTER_API_KEY
    DEJADEPLOY_ORG=yourcompany              # isolates banks: yourcompany-svc-*, yourcompany-org, yourcompany-feedback
    DEJADEPLOY_WEBHOOK_TOKEN=<strong-random-token>
+   DEJADEPLOY_ADMIN_TOKEN=<another-strong-random-token>   # protects console/API endpoints
+   DEJADEPLOY_DEMO_ENABLED=false                          # disable demo replay/reset in production
    ```
-3. Run locally (`make dev-backend` + `make dev-frontend`, or `docker compose up --build`) and expose port `8000` via `ngrok http 8000` — or deploy [`backend/`](backend/) to Render, Railway, Fly.io, or AWS ECS.
+3. Run locally (`make dev-backend` + `make dev-frontend`, or `docker compose up --build`) and expose port `8000` via `ngrok http 8000` — or deploy [`backend/`](backend/) to Render, Railway, Fly.io, or AWS ECS (Dockerfile runs as non-root and includes a healthcheck). Verify `HINDSIGHT_API_URL` matches the URL shown on your Hindsight Connect page (some accounts use `https://api.hindsight.vectorize.io`).
 
-### Step 2 — Register Your Own Services (Optional for Custom Repos)
-- Add your microservice names to `DEFAULT_SERVICES` in [`backend/app/memory/banks.py`](backend/app/memory/banks.py).
-- Add path/config keyword rules to `SERVICE_KEYWORDS` in [`backend/app/services/diff_parser.py`](backend/app/services/diff_parser.py) so DéjàDeploy automatically routes diffs to the right service memory bank.
+### Step 2 — Register Your Own Services (Profile File, No Code Changes)
+- Copy [`backend/config/orgs/example.yaml`](backend/config/orgs/example.yaml) to `backend/config/orgs/<your-org>.yaml` and set `DEJADEPLOY_ORG=<your-org>`.
+- Edit `services` (service → path/config keywords), `high_risk_keys`, `key_fixes`, `feedback_safeguards`, `key_safeguards`, and `risky_deploy_windows` in that YAML file. Diffs are routed to service memory banks automatically.
+- If you have no `data/<your-org>/` dataset yet, the bundled PayKaro demo dataset is used for the UI until you add one.
 
 ### Step 3 — Seed Your Past Outages & Postmortems (Day-1 Memory)
 Open **`http://localhost:3000/incidents`** (or call `POST /incidents`) and paste your team's existing Markdown postmortems:
@@ -130,5 +151,5 @@ curl -X POST http://localhost:8000/analyze \
 
 ## Tech Stack & Future Roadmap
 
-- **Stack:** Python 3.12, FastAPI, SQLModel/SQLite, `hindsight-client`, Groq / OpenRouter, Next.js 14 (App Router), Tailwind CSS, Recharts, Framer Motion, GitHub Actions.
-- **Roadmap:** PagerDuty/Slack live incident ingestion, Jira postmortem sync, Datadog/Grafana SLO correlation, multi-repo dependency graphs, and Band AI multi-agent room coordination (M11).
+- **Stack:** Python 3.12, FastAPI, SQLModel/SQLite (Postgres optional), `hindsight-client`, Groq / OpenRouter, Next.js 14 (App Router, standalone output), Tailwind CSS, Recharts, Framer Motion, GitHub Actions.
+- **Roadmap:** PagerDuty/Slack live incident ingestion, Jira postmortem sync, Datadog/Grafana SLO correlation, multi-repo dependency graphs, SSO/multi-tenant organization isolation, and Band AI multi-agent room coordination (not implemented in this repo yet).

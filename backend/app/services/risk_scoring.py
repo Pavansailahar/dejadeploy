@@ -3,22 +3,11 @@
 from __future__ import annotations
 
 import re
+from app import org_profile
 from app.models.analysis import RecalledMemoryItem, Warning
 from app.services.diff_parser import ParsedDiff
 
 _INC_RE = re.compile(r"\bINC-\d+\b")
-
-HIGH_RISK_KEYS = {
-    "DB_POOL_MAX",
-    "KAFKA_CONSUMER_CONCURRENCY",
-    "JWT_TTL",
-    "VENDOR_TIMEOUT",
-    "REDIS_MAXCONN",
-    "ISOLATION_LEVEL",
-    "BATCH_SIZE",
-    "NPCI_TIMEOUT_MS",
-    "RETRY_BACKOFF_MS",
-}
 
 
 def score_to_level(score: int) -> str:
@@ -59,6 +48,7 @@ def has_negative_feedback_match(
         if overlap:
             return True, f"Suppressed by prior reviewer feedback on {', '.join(sorted(overlap))}"
 
+    safeguards = org_profile.feedback_safeguards()
     for item in recalled:
         text_lower = item.text.lower()
         is_feedback = (
@@ -73,9 +63,12 @@ def has_negative_feedback_match(
 
         # Safeguard validation: don't apply feedback if the stated mitigation is absent in this PR
         if parsed is not None:
-            if "pgbouncer" in text_lower and not parsed.pgbouncer_changed:
-                continue
-            if "presigned" in text_lower and "presigned" not in parsed.truncated_diff.lower():
+            missing_safeguard = False
+            for guard_key in safeguards:
+                if guard_key in text_lower and guard_key not in parsed.safeguards_detected:
+                    missing_safeguard = True
+                    break
+            if missing_safeguard:
                 continue
 
         if not config_keys or any(k.lower() in text_lower for k in config_keys):
@@ -120,7 +113,7 @@ def compute_deterministic_score(
 ) -> int:
     """Compute the 0-100 deterministic signal score."""
     if not memory_enabled:
-        # Memory-OFF baseline: generic static score stays LOW
+        # Memory-OFF baseline: generic static score unrelated to incident history
         return 18 if parsed.config_keys_changed else 10
 
     if not recalled:
@@ -128,7 +121,7 @@ def compute_deterministic_score(
         return 15 if parsed.config_keys_changed else 8
 
     change_memories = extract_change_relevant_memories(recalled, parsed)
-    if not change_memories and not (service == "payments-service" and day_of_week == "Friday" and hour >= 17):
+    if not change_memories and not org_profile.is_risky_window(service, day_of_week, hour):
         # Routine/docs/logging PR with no historical match to changed files or config keys
         return 14
 
@@ -140,20 +133,25 @@ def compute_deterministic_score(
     sev2_hits = sum(1 for m in change_memories if "sev2" in m.text.lower())
     score += min(45, len(matched_incidents) * 14 + sev1_hits * 8 + sev2_hits * 4)
 
-    # 2. Historical config-key correlation
-    risky_keys = [k for k in parsed.config_keys_changed if k in HIGH_RISK_KEYS]
+    # 2. Historical config-key correlation (from org profile)
+    risky_keys = [k for k in parsed.config_keys_changed if k in org_profile.high_risk_keys()]
     if risky_keys:
         mem_blob = " ".join(m.text.lower() for m in change_memories)
         confirmed_keys = [k for k in risky_keys if k.lower() in mem_blob]
         score += min(30, len(confirmed_keys) * 18)
 
-    if "DB_POOL_MAX" in parsed.config_keys_changed and not parsed.pgbouncer_changed:
-        mem_blob = " ".join(m.text.lower() for m in change_memories)
-        if "pgbouncer" in mem_blob or "db_pool_max" in mem_blob:
-            score += 20
+    # 2b. Key/safeguard combinations: risky key changed without its configured safeguard
+    profile = org_profile.get_profile()
+    for key, guard_key in profile.key_safeguards.items():
+        if key in parsed.config_keys_changed and guard_key not in parsed.safeguards_detected:
+            mem_blob = " ".join(m.text.lower() for m in change_memories)
+            guard_tokens = (guard_key, *profile.feedback_safeguards.get(guard_key, ()))
+            if any(tok in mem_blob for tok in guard_tokens) or key.lower() in mem_blob:
+                score += 20
+            break
 
-    # 3. Deploy timing signal (Friday evening payments-service)
-    if service == "payments-service" and day_of_week == "Friday" and hour >= 17:
+    # 3. Deploy timing signal (org-configured risky windows)
+    if org_profile.is_risky_window(service, day_of_week, hour):
         mem_blob = " ".join(m.text.lower() for m in recalled)
         if "friday" in mem_blob or "rolled_back" in mem_blob or "rolled back" in mem_blob:
             score += 18
@@ -172,20 +170,16 @@ def blend_risk_score(
     recalled: list[RecalledMemoryItem],
     feedback_suppressed: bool = False,
 ) -> int:
-    """Blend LLM score (60%) and deterministic score (40%), honoring baseline/suppression bounds."""
-    if not memory_enabled:
-        return min(25, round(0.4 * llm_score + 0.6 * deterministic_score))
-    if not recalled:
-        return min(28, round(0.5 * llm_score + 0.5 * deterministic_score))
-    if feedback_suppressed:
-        return min(28, round(0.4 * llm_score + 0.6 * deterministic_score))
-    blended = round(0.6 * max(0, min(100, llm_score)) + 0.4 * deterministic_score)
-    if deterministic_score <= 15 and llm_score <= 25:
-        return min(25, blended)
-    # Ensure clear HIGH+ floor when multiple incidents + deterministic signals strongly align
-    if deterministic_score >= 70 and blended < 68:
-        blended = 72
-    return max(0, min(100, blended))
+    """Blend LLM score (60%) and deterministic score (40%) using one fixed formula.
+
+    The same weighted formula applies in every mode — there are no artificial
+    caps or minimum floors, so the Memory ON vs OFF comparison reflects the
+    actual inputs rather than post-processing. The extra parameters are kept
+    for call-site compatibility.
+    """
+    llm_clamped = max(0, min(100, llm_score))
+    det_clamped = max(0, min(100, deterministic_score))
+    return max(0, min(100, round(0.6 * llm_clamped + 0.4 * det_clamped)))
 
 
 def apply_hallucination_guard(

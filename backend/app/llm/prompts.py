@@ -5,7 +5,13 @@ from __future__ import annotations
 import json
 from typing import Any
 
-RISK_REVIEW_SYSTEM_PROMPT = """You are DéjàDeploy, a senior SRE pull-request risk reviewer for PayKaro.
+from app.org_profile import org_display_name
+
+
+def risk_review_system_prompt() -> str:
+    """Return the system prompt for the active organization."""
+    org = org_display_name()
+    return f"""You are DéjàDeploy, a senior SRE pull-request risk reviewer for {org}.
 Analyze the pull request diff and return STRICT JSON matching the requested schema.
 
 Rules:
@@ -14,6 +20,10 @@ Rules:
 - If Hindsight memories show reviewer feedback marking a warning as NOT RELEVANT with a valid safeguard present in the diff, do not raise that warning as high risk (or omit/mark it suppressed).
 - Suggest concrete fixes and engineers who resolved similar incidents when shown in memory.
 - Output valid JSON only — no markdown fences, no prose outside JSON."""
+
+
+# Backwards-compatible module-level constant (PayKaro default org)
+RISK_REVIEW_SYSTEM_PROMPT = risk_review_system_prompt()
 
 
 def build_risk_review_prompt(
@@ -54,7 +64,7 @@ def build_risk_review_prompt(
             }
         ],
         "similar_incidents": ["INC-2041"],
-        "suggested_reviewers": ["ravi.k"],
+        "suggested_reviewers": ["engineer.handle"],
         "deploy_window_advice": "guidance on when it is safe to deploy",
     }
 
@@ -72,7 +82,7 @@ def build_risk_review_prompt(
     mem_block = json.dumps(recalled_memories[:18], indent=2) if recalled_memories else "[]"
     return (
         f"PR #{pr_number}: {title}\n"
-        f"Author: {author} | Service: {service} | Created: {created_at} ({day_of_week} {hour:02d}:00 IST)\n"
+        f"Author: {author} | Service: {service} | Created: {created_at} ({day_of_week} {hour:02d}:00)\n"
         f"Memory Mode: ON\n"
         f"Changed config keys: {config_keys}\n\n"
         f"Diff summary: {diff_summary}\n\n"

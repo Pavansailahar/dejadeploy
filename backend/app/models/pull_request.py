@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class PullRequest(BaseModel):
@@ -33,5 +33,5 @@ class AnalyzeDiffRequest(BaseModel):
     service: str | None = None
     base_branch: str = "main"
     created_at: str | None = None
-    unified_diff: str
+    unified_diff: str = Field(min_length=1, max_length=200_000)
     memory_enabled: bool = True

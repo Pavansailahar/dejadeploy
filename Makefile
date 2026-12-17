@@ -1,4 +1,4 @@
-.PHONY: data dev dev-backend dev-frontend test smoke band band-test
+.PHONY: data dev dev-backend dev-frontend test lint typecheck test-frontend smoke docker-up docker-down
 
 data:
 	uv run --project backend python data/generator/generate_paykaro.py
@@ -15,11 +15,20 @@ dev:
 test:
 	cd backend && uv run pytest -v
 
+test-frontend:
+	cd frontend && npx tsc --noEmit && npm run build
+
+lint:
+	cd backend && uv run ruff check app tests
+
+typecheck:
+	cd frontend && npx tsc --noEmit
+
 smoke:
 	cd backend && uv run python -m app.scripts.smoke_memory
 
-band:
-	uv run --project band python -m band.run_crew
+docker-up:
+	docker compose up --build -d
 
-band-test:
-	cd backend && uv run pytest -v tests/test_band_crew.py
+docker-down:
+	docker compose down

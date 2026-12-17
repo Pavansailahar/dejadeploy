@@ -3,34 +3,29 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends
 from sqlmodel import Session
 
+from app import org_profile
 from app.agents.risk_reviewer import analyze_pr
-from app.config import settings
 from app.db import get_session
 from app.models.analysis import RiskReport
 from app.models.pull_request import AnalyzeDiffRequest, PullRequest
+from app.security import require_analyze_token
 from app.services.diff_parser import parse_unified_diff
 
 router = APIRouter(tags=["github-action"])
 
 
-@router.post("/analyze", response_model=RiskReport)
+@router.post("/analyze", response_model=RiskReport, dependencies=[Depends(require_analyze_token)])
 async def analyze_arbitrary_diff(
     body: AnalyzeDiffRequest,
-    x_dejadeploy_token: str | None = Header(default=None, alias="X-DejaDeploy-Token"),
     session: Session = Depends(get_session),
 ) -> RiskReport:
     """Analyze an arbitrary unified diff (invoked by GitHub Actions)."""
-    expected = settings.dejadeploy_webhook_token
-    if expected and expected != "replace_me" and x_dejadeploy_token != expected:
-        raise HTTPException(status_code=401, detail="Invalid X-DejaDeploy-Token")
-    if not x_dejadeploy_token:
-        raise HTTPException(status_code=401, detail="Missing X-DejaDeploy-Token header")
-
-    parsed = parse_unified_diff(body.unified_diff, default_service=body.service or "payments-service")
-    service = body.service or (parsed.services_touched[0] if parsed.services_touched else "payments-service")
+    fallback_service = org_profile.default_service()
+    parsed = parse_unified_diff(body.unified_diff, default_service=body.service or fallback_service)
+    service = body.service or (parsed.services_touched[0] if parsed.services_touched else fallback_service)
     pr = PullRequest(
         pr_number=body.pr_number,
         title=body.title,

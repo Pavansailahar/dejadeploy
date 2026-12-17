@@ -10,12 +10,18 @@ import type {
 } from "./types";
 
 export const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const ADMIN_TOKEN = process.env.NEXT_PUBLIC_ADMIN_TOKEN || "";
+
+function authHeaders(): Record<string, string> {
+  return ADMIN_TOKEN ? { "X-DejaDeploy-Token": ADMIN_TOKEN } : {};
+}
 
 async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
     headers: {
       "Content-Type": "application/json",
+      ...authHeaders(),
       ...(init?.headers || {}),
     },
     cache: "no-store",
@@ -84,4 +90,5 @@ export const resetDemo = () =>
     method: "POST",
   });
 
-export const getReplaySSEUrl = () => `${API_BASE}/demo/replay`;
+export const getReplaySSEUrl = () =>
+  `${API_BASE}/demo/replay${ADMIN_TOKEN ? `?token=${encodeURIComponent(ADMIN_TOKEN)}` : ""}`;

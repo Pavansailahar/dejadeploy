@@ -10,8 +10,9 @@ from typing import Literal
 from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
+from app import org_profile
 from app.llm.groq_client import JsonLLMClient, get_llm_client
-from app.llm.prompts import RISK_REVIEW_SYSTEM_PROMPT, build_risk_review_prompt
+from app.llm.prompts import build_risk_review_prompt, risk_review_system_prompt
 from app.memory.banks import svc_bank
 from app.memory.client import get_client
 from app.memory.readers import arecall_for_pr
@@ -149,7 +150,7 @@ def _build_degraded_llm_output(
     change_memories = extract_change_relevant_memories(recalled, parsed)
     matched_incs = sorted(extract_incident_ids_from_memories(change_memories))
     reviewers = _extract_reviewers_from_memories(recalled)
-    if not matched_incs and not (service == "payments-service" and day_of_week == "Friday" and hour >= 17):
+    if not matched_incs and not org_profile.is_risky_window(service, day_of_week, hour):
         return _LLMRiskOutput(
             risk_score=14,
             risk_level="LOW",
@@ -175,11 +176,7 @@ def _build_degraded_llm_output(
     warnings: list[Warning] = []
     if matched_incs or parsed.config_keys_changed:
         keys_label = ", ".join(parsed.config_keys_changed) or "service config"
-        fix = None
-        if "DB_POOL_MAX" in parsed.config_keys_changed and not parsed.pgbouncer_changed:
-            fix = "Also raise PgBouncer max_client_conn proportionally and validate Postgres max_connections."
-        elif "KAFKA_CONSUMER_CONCURRENCY" in parsed.config_keys_changed:
-            fix = "Cap KAFKA_CONSUMER_CONCURRENCY to topic partition count (<= 16) and ensure idempotent deduplication."
+        fix = org_profile.suggested_fix_for(parsed.config_keys_changed, parsed.pgbouncer_changed)
         warnings.append(
             Warning(
                 id="w1",
@@ -194,12 +191,12 @@ def _build_degraded_llm_output(
             )
         )
 
-    friday_risk = service == "payments-service" and day_of_week == "Friday" and hour >= 17
+    risky_window = org_profile.is_risky_window(service, day_of_week, hour)
     deploy_advice = (
-        "Avoid Friday evening deploy — historical payments-service deploys after 17:00 on Fridays have high rollback rates; schedule Monday 11:00 IST."
-        if friday_risk
+        org_profile.risky_window_advice(service, day_of_week, hour)
+        if risky_window
         else "Deploy during weekday morning hours with canary monitoring."
-    )
+    ) or "Deploy during weekday morning hours with canary monitoring."
 
     return _LLMRiskOutput(
         risk_score=78 if matched_incs else 45,
@@ -306,7 +303,7 @@ async def _analyze_single_service(
     )
 
     llm_out, llm_meta = await llm_client.complete_json(
-        system=RISK_REVIEW_SYSTEM_PROMPT,
+        system=risk_review_system_prompt(),
         user=user_prompt,
         schema=_LLMRiskOutput,
         fallback_factory=lambda _err: _build_degraded_llm_output(
@@ -375,6 +372,16 @@ async def _analyze_single_service(
         reviewers = []
 
     status: Literal["ok", "degraded"] = "degraded" if degraded_reasons else "ok"
+    score_breakdown = {
+        "method": "weighted_blend",
+        "weights": {"llm": 0.6, "deterministic": 0.4},
+        "llm_score": llm_out.risk_score,
+        "deterministic_score": det_score,
+        "final_score": final_score,
+        "memory_enabled": memory_enabled,
+        "feedback_suppressed": feedback_suppressed,
+        "artificial_caps_or_floors": False,
+    }
 
     return RiskReport(
         pr_number=pr.pr_number,
@@ -392,6 +399,7 @@ async def _analyze_single_service(
         reflect_summary=reflect_summary,
         status=status,
         degraded_reason="; ".join(degraded_reasons) if degraded_reasons else None,
+        score_breakdown=score_breakdown,
     )
 
 
@@ -418,6 +426,10 @@ def _merge_reports(reports: list[RiskReport]) -> RiskReport:
                 merged_reviewers.append(rev)
         merged_recalled.extend(rep.recalled_memories)
 
+    merged_breakdown = dict(primary.score_breakdown or {})
+    merged_breakdown["per_service"] = [
+        {"service": r.service, "score_breakdown": r.score_breakdown} for r in reports
+    ]
     return primary.model_copy(
         update={
             "service": ", ".join(r.service for r in reports),
@@ -428,6 +440,7 @@ def _merge_reports(reports: list[RiskReport]) -> RiskReport:
             "memories_consulted": sum(r.memories_consulted for r in reports),
             "recalled_memories": merged_recalled,
             "status": "degraded" if any(r.status == "degraded" for r in reports) else "ok",
+            "score_breakdown": merged_breakdown,
         }
     )
 
